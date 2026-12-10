@@ -25,6 +25,7 @@ import {
 import { motion } from 'motion/react';
 import { SunStrideLogo } from '../components/SunStrideLogo';
 import { ProjectTourModal } from '../components/ProjectTourModal';
+import { SunStrideHero3D } from '../components/hero3d/SunStrideHero3D';
 import { PROJECT_CONTACT } from '../data/projectData';
 
 interface HomeViewProps {
@@ -34,17 +35,7 @@ interface HomeViewProps {
 export const HomeView: React.FC<HomeViewProps> = ({ onSelectTab }) => {
   const [selectedStationComponent, setSelectedStationComponent] = useState<string>('rfid');
   const [activeWorkFlowStep, setActiveWorkFlowStep] = useState<number>(1);
-  const [heroPulseActive, setHeroPulseActive] = useState<boolean>(true);
-  const [isTabHidden, setIsTabHidden] = useState<boolean>(false);
   const [isTourOpen, setIsTourOpen] = useState<boolean>(false);
-
-  useEffect(() => {
-    const handleVis = () => setIsTabHidden(document.hidden);
-    document.addEventListener('visibilitychange', handleVis);
-    return () => document.removeEventListener('visibilitychange', handleVis);
-  }, []);
-
-  const effectivePulse = heroPulseActive && !isTabHidden;
 
   const stationComponents = [
     {
@@ -113,22 +104,22 @@ export const HomeView: React.FC<HomeViewProps> = ({ onSelectTab }) => {
             Working ATL prototype: ESP8266 + RFID bus tracking + solar/piezo station power.
           </p>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 xl:gap-10 items-center">
             {/* Left Col: Headlines & Content */}
-            <div className="lg:col-span-7 space-y-6">
-              <h1 className="text-3xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-[#1A1A1A] leading-[1.08] font-display">
+            <div className="lg:col-span-5 space-y-5">
+              <h1 className="text-3xl sm:text-4xl lg:text-[42px] xl:text-[48px] font-bold tracking-tight text-[#1A1A1A] leading-[1.08] font-display text-balance">
                 REIMAGINING THE BUS STATION FOR A SMARTER, GREENER INDIA.
               </h1>
               
-              <p className="text-base sm:text-lg text-[#4B5563] leading-relaxed max-w-2xl">
+              <p className="text-base sm:text-lg text-[#4B5563] leading-relaxed max-w-xl">
                 SunStride is a smart bus station prototype combining RFID-based vehicle tracking with hybrid solar and piezoelectric energy generation.
               </p>
 
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 pt-2">
+              <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-stretch sm:items-center lg:items-stretch xl:items-center gap-3.5 pt-1">
                 <button
                   id="hero-primary-cta"
                   onClick={() => onSelectTab('system')}
-                  className="flex items-center justify-center gap-2.5 bg-[#1A1A1A] hover:bg-neutral-800 text-white font-mono font-semibold text-xs uppercase tracking-wider px-6 py-3.5 rounded transition-all cursor-pointer shadow-xs group"
+                  className="flex items-center justify-center gap-2.5 bg-[#1A1A1A] hover:bg-neutral-800 text-white font-mono font-semibold text-xs uppercase tracking-wider px-5 py-3.5 rounded transition-all cursor-pointer shadow-xs group"
                 >
                   <span>EXPLORE SUNSTRIDE</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
@@ -137,7 +128,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onSelectTab }) => {
                 <button
                   id="hero-secondary-cta"
                   onClick={() => setIsTourOpen(true)}
-                  className="flex items-center justify-center gap-2.5 bg-gradient-to-r from-amber-50 to-emerald-50 hover:from-amber-100 hover:to-emerald-100 border border-amber-300/90 text-[#1A1A1A] font-mono font-bold text-xs uppercase tracking-wider px-6 py-3.5 rounded transition-all cursor-pointer shadow-xs group"
+                  className="flex items-center justify-center gap-2 bg-gradient-to-r from-amber-50 to-emerald-50 hover:from-amber-100 hover:to-emerald-100 border border-amber-300/90 text-[#1A1A1A] font-mono font-bold text-xs uppercase tracking-wider px-5 py-3.5 rounded transition-all cursor-pointer shadow-xs group"
                 >
                   <Sparkles className="w-4 h-4 text-amber-600 group-hover:rotate-12 transition-transform" />
                   <span>2-MIN GUIDED TOUR (10 SLIDES)</span>
@@ -146,113 +137,15 @@ export const HomeView: React.FC<HomeViewProps> = ({ onSelectTab }) => {
               </div>
 
               {/* Research Scope Note */}
-              <div className="pt-4 border-t border-[#E2E4E8] flex items-center gap-4 text-xs font-mono text-[#6B7280]">
+              <div className="pt-3 border-t border-[#E2E4E8] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono text-[#6B7280]">
                 <span>CORE PARADIGM:</span>
                 <span className="text-[#1A1A1A] font-semibold">SMART MOBILITY + RENEWABLE ENERGY</span>
               </div>
             </div>
 
-            {/* Right Col: Hero Interactive Schematic Visual */}
-            <div className="lg:col-span-5">
-              <div className="w-full bg-[#14171C] text-white rounded-xl border border-neutral-800 p-5 shadow-xl relative overflow-hidden diagram-area">
-                {/* Visual Header */}
-                <div className="flex items-center justify-between border-b border-neutral-800 pb-3 mb-4 text-[11px] font-mono text-neutral-400">
-                  <div className="flex items-center gap-1.5 text-emerald-400">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    <span>SYSTEM TOPOLOGY // LIVE FLOW</span>
-                  </div>
-                  <button
-                    onClick={() => setHeroPulseActive(!heroPulseActive)}
-                    className="text-[10px] text-neutral-400 hover:text-white px-2 py-0.5 rounded bg-neutral-900 border border-neutral-700 cursor-pointer"
-                  >
-                    {heroPulseActive ? 'PAUSE PULSE' : 'RESUME PULSE'}
-                  </button>
-                </div>
-
-                {/* Energy & Data Convergence Diagram */}
-                <div className="relative py-2 space-y-4">
-                  {/* Energy Harvesting Row */}
-                  <div className="p-3 bg-neutral-900/90 rounded-lg border border-neutral-800 space-y-2">
-                    <div className="text-[10px] font-mono text-neutral-400 uppercase tracking-wider flex items-center justify-between">
-                      <span>01. Hybrid Energy Domain</span>
-                      <span className="text-amber-400 font-semibold">HARVESTING</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div className="p-2 rounded bg-neutral-950 border border-neutral-800 flex items-center gap-2">
-                        <Sun className="w-4 h-4 text-amber-400 shrink-0" />
-                        <div>
-                          <span className="text-[11px] font-semibold block text-neutral-200">Solar PV</span>
-                          <span className="text-[9px] text-neutral-400">Canopy Array</span>
-                        </div>
-                      </div>
-                      <div className="p-2 rounded bg-neutral-950 border border-neutral-800 flex items-center gap-2">
-                        <Footprints className="w-4 h-4 text-cyan-400 shrink-0" />
-                        <div>
-                          <span className="text-[11px] font-semibold block text-neutral-200">Piezo Floor</span>
-                          <span className="text-[9px] text-neutral-400">Kinetic Matrix</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Flow Arrow */}
-                  <div className="flex items-center justify-center text-neutral-500">
-                    <ArrowDown className={`w-4 h-4 ${effectivePulse ? 'animate-bounce text-emerald-400' : ''}`} />
-                  </div>
-
-                  {/* Center Station Hub */}
-                  <div className="p-3.5 bg-neutral-900/90 rounded-lg border border-emerald-500/40 space-y-2 relative">
-                    <div className="flex items-center justify-between text-[10px] font-mono text-neutral-300">
-                      <span className="font-bold text-white flex items-center gap-1.5">
-                        <Cpu className="w-3.5 h-3.5 text-emerald-400" />
-                        SUNSTRIDE STATION CORE
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-800/60 text-[9px]">
-                        POWER & LOGIC BALANCED
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-neutral-400 leading-snug">
-                      Conditioning energy inputs while monitoring RFID proximity antenna loop.
-                    </p>
-                  </div>
-
-                  {/* Flow Arrow */}
-                  <div className="flex items-center justify-center text-neutral-500">
-                    <ArrowDown className={`w-4 h-4 ${effectivePulse ? 'animate-bounce text-emerald-400' : ''}`} />
-                  </div>
-
-                  {/* Transportation & Passenger Row */}
-                  <div className="p-3 bg-neutral-900/90 rounded-lg border border-neutral-800 space-y-2">
-                    <div className="text-[10px] font-mono text-neutral-400 uppercase tracking-wider flex items-center justify-between">
-                      <span>02. Mobility & Information Domain</span>
-                      <span className="text-emerald-400 font-semibold">DETERMINISTIC</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div className="p-2 rounded bg-neutral-950 border border-neutral-800 flex items-center gap-2">
-                        <Bus className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <div>
-                          <span className="text-[11px] font-semibold block text-neutral-200">Bus Approach</span>
-                          <span className="text-[9px] text-neutral-400">Passive RFID Tag</span>
-                        </div>
-                      </div>
-                      <div className="p-2 rounded bg-neutral-950 border border-neutral-800 flex items-center gap-2">
-                        <Users className="w-4 h-4 text-sky-400 shrink-0" />
-                        <div>
-                          <span className="text-[11px] font-semibold block text-neutral-200">Passenger Info</span>
-                          <span className="text-[9px] text-neutral-400">Digital Display</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Subtitle footer inside schematic */}
-                <div className="mt-4 pt-3 border-t border-neutral-800 text-[10px] font-mono text-neutral-500 flex items-center justify-between">
-                  <span>INPUT: SUN + STEP</span>
-                  <span>DETECTION: 13.56 MHz RFID</span>
-                  <span>OUTPUT: COMMUTER UI</span>
-                </div>
-              </div>
+            {/* Right Col: Interactive 3D Moving Bus Station Scene */}
+            <div className="lg:col-span-7">
+              <SunStrideHero3D />
             </div>
           </div>
         </div>

@@ -6,7 +6,6 @@
 import React, { useState, useEffect } from 'react';
 import { PageTab } from './types';
 import { Preloader } from './components/Preloader';
-import { CustomCursor } from './components/CustomCursor';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { HomeView } from './views/HomeView';
@@ -51,9 +50,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F5F7] text-[#1A1A1A] relative">
-      {/* Custom Desktop RFID Scanning Cursor */}
-      <CustomCursor />
-
       {/* System Initialization Preloader */}
       {showPreloader && (
         <Preloader onComplete={() => setShowPreloader(false)} />
