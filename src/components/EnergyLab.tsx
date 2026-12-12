@@ -29,6 +29,8 @@ import {
   Repeat,
   Clock
 } from 'lucide-react';
+import { StepVoltSimulator } from './lab/StepVoltSimulator';
+import { BrakeBackSimulator } from './lab/BrakeBackSimulator';
 
 interface EnergyLabProps {
   onExploreModule?: (moduleId: string) => void;
@@ -52,7 +54,6 @@ export const EnergyLab: React.FC<EnergyLabProps> = ({ onExploreModule }) => {
       setIsTabHidden(hidden);
       if (hidden) {
         setIsSunPlaying(false);
-        setIsAutoStepping(false);
       }
     };
     document.addEventListener('visibilitychange', onVis);
@@ -108,40 +109,6 @@ export const EnergyLab: React.FC<EnergyLabProps> = ({ onExploreModule }) => {
   }, [isSunPlaying, isTabHidden]);
 
   // ---------------------------------------------------------------------------
-  // INNOVATION B: STEPVOLT STATE
-  // ---------------------------------------------------------------------------
-  const [stepStage, setStepStage] = useState<number>(0); // 0: ready, 1: approach, 2: press, 3: compress, 4: rectify, 5: store
-  const [stepEnergyJoules, setStepEnergyJoules] = useState<number>(0.0);
-  const [isAutoStepping, setIsAutoStepping] = useState<boolean>(false);
-  const [totalStepCount, setTotalStepCount] = useState<number>(0);
-
-  const triggerFootstep = () => {
-    if (stepStage !== 0 && !isAutoStepping) return;
-    setStepStage(1);
-    setTimeout(() => setStepStage(2), 250);
-    setTimeout(() => {
-      setStepStage(3);
-      setTotalStepCount((c) => c + 1);
-    }, 550);
-    setTimeout(() => setStepStage(4), 900);
-    setTimeout(() => {
-      setStepStage(5);
-      setStepEnergyJoules((prev) => Number((prev + 0.025).toFixed(3)));
-    }, 1300);
-    setTimeout(() => {
-      if (!isAutoStepping) setStepStage(0);
-    }, 2200);
-  };
-
-  useEffect(() => {
-    if (!isAutoStepping || isTabHidden) return;
-    const interval = setInterval(() => {
-      triggerFootstep();
-    }, 2600);
-    return () => clearInterval(interval);
-  }, [isAutoStepping, isTabHidden]);
-
-  // ---------------------------------------------------------------------------
   // INNOVATION C: ROADVOLT STATE
   // ---------------------------------------------------------------------------
   const [roadBusStage, setRoadBusStage] = useState<number>(0); // 0: idle, 1: approaching, 2: crossing/depressed, 3: generator spinning, 4: charged
@@ -157,37 +124,6 @@ export const EnergyLab: React.FC<EnergyLabProps> = ({ onExploreModule }) => {
       setRoadEnergyBufferWh((prev) => Number((prev + 0.08).toFixed(2)));
     }, 2200);
     setTimeout(() => setRoadBusStage(0), 3200); // reset
-  };
-
-  // ---------------------------------------------------------------------------
-  // INNOVATION D: BRAKEBACK STATE
-  // ---------------------------------------------------------------------------
-  const [brakeMode, setBrakeMode] = useState<'cruising' | 'braking'>('cruising');
-  const [brakeBusSpeed, setBrakeBusSpeed] = useState<number>(45); // km/h
-  const [recoveredJoules, setRecoveredJoules] = useState<number>(34.8); // kJ
-  const [isBrakeAnimActive, setIsBrakeAnimActive] = useState<boolean>(false);
-
-  const triggerRegenBraking = () => {
-    if (isBrakeAnimActive) return;
-    setIsBrakeAnimActive(true);
-    setBrakeMode('braking');
-    
-    // Simulate deceleration
-    const decInterval = setInterval(() => {
-      setBrakeBusSpeed((prev) => {
-        if (prev <= 0) {
-          clearInterval(decInterval);
-          setRecoveredJoules((j) => Number((j + 4.2).toFixed(1)));
-          setTimeout(() => {
-            setBrakeMode('cruising');
-            setBrakeBusSpeed(45);
-            setIsBrakeAnimActive(false);
-          }, 1800);
-          return 0;
-        }
-        return prev - 5;
-      });
-    }, 150);
   };
 
   // ---------------------------------------------------------------------------
@@ -676,198 +612,7 @@ export const EnergyLab: React.FC<EnergyLabProps> = ({ onExploreModule }) => {
       {/* 4. INNOVATION B — STEPVOLT: PIEZOELECTRIC FOOTSTEP HARVESTING */}
       {/* ========================================================================= */}
       {activeInnovation === 'stepvolt' && (
-        <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-[#E2E4E8] p-4 sm:p-6 shadow-xs space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 pb-3">
-              <div>
-                <span className="text-[10px] font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 uppercase">
-                  INNOVATION B · KINETIC SUB-FLOOR HARVESTING
-                </span>
-                <h3 className="text-xl font-bold font-display text-neutral-900 mt-1">
-                  STEPVolt — Piezoelectric Footstep Mechanical Conversion
-                </h3>
-                <p className="text-xs text-neutral-600 max-w-2xl">
-                  Sub-floor ceramic PZT transducer tiles convert mechanical pressure from passenger footsteps into low-voltage auxiliary electrical pulses.
-                </p>
-              </div>
-
-              {/* Interactive Step Trigger */}
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={triggerFootstep}
-                  disabled={stepStage !== 0 && !isAutoStepping}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-mono text-xs font-bold transition-all cursor-pointer shadow-xs"
-                >
-                  <Footprints className="w-4 h-4" />
-                  <span>SIMULATE FOOTSTEP (PRESS TILE)</span>
-                </button>
-
-                <button
-                  onClick={() => setIsAutoStepping(!isAutoStepping)}
-                  className={`px-3 py-2 rounded-md font-mono text-xs font-bold border transition-colors cursor-pointer ${
-                    isAutoStepping 
-                      ? 'bg-neutral-900 text-white border-neutral-800' 
-                      : 'bg-neutral-100 text-neutral-700 border-neutral-200 hover:bg-neutral-200'
-                  }`}
-                >
-                  {isAutoStepping ? 'STOP RUSH HOUR' : 'AUTO RUSH HOUR'}
-                </button>
-              </div>
-            </div>
-
-            {/* 6-STEP ANIMATED CONVERSION STAGE (VISUAL PIPELINE) */}
-            <div className="bg-[#14171C] text-white p-5 rounded-xl border border-neutral-800 space-y-4">
-              <div className="flex items-center justify-between text-xs font-mono border-b border-neutral-800 pb-2">
-                <span className="text-emerald-400 font-bold">INTERACTIVE CONVERSION PIPELINE (6 STAGES)</span>
-                <span className="text-neutral-400">TOTAL FOOTFALL STEPS: {totalStepCount}</span>
-              </div>
-
-              {/* Visual Interactive Diagram */}
-              <div className="h-64 w-full relative bg-neutral-950/80 rounded-lg border border-neutral-850 flex items-center justify-center overflow-hidden">
-                <svg viewBox="0 0 700 240" className="w-full h-full">
-                  {/* Step 1 & 2: Approaching foot and tile */}
-                  {/* Platform Base */}
-                  <rect x="50" y="180" width="160" height="30" rx="4" fill="#1F2937" stroke="#374151" strokeWidth="1.5" />
-                  <text x="130" y="200" fill="#9CA3AF" fontSize="10" textAnchor="middle" fontFamily="monospace">PLATFORM FOUNDATION</text>
-
-                  {/* Springs */}
-                  <line x1="80" y1="180" x2="80" y2={stepStage >= 3 ? "165" : "150"} stroke="#6B7280" strokeWidth="3" strokeDasharray="3 2" />
-                  <line x1="180" y1="180" x2="180" y2={stepStage >= 3 ? "165" : "150"} stroke="#6B7280" strokeWidth="3" strokeDasharray="3 2" />
-
-                  {/* Piezo Ceramic Disc Layer */}
-                  <rect 
-                    x="90" 
-                    y={stepStage >= 3 ? "160" : "145"} 
-                    width="80" 
-                    height="12" 
-                    rx="2" 
-                    fill={stepStage >= 3 ? "#F59E0B" : "#059669"} 
-                    stroke="#10B981" 
-                    strokeWidth="1.5"
-                    className="transition-all duration-300"
-                  />
-                  <text x="130" y={stepStage >= 3 ? "169" : "154"} fill="#FFFFFF" fontSize="8" textAnchor="middle" fontFamily="monospace" fontWeight="bold">
-                    PZT PIEZO DISC
-                  </text>
-
-                  {/* Top Tile Plate (compresses down when stepped) */}
-                  <rect 
-                    x="60" 
-                    y={stepStage >= 3 ? "148" : "130"} 
-                    width="140" 
-                    height="14" 
-                    rx="3" 
-                    fill="#374151" 
-                    stroke="#4B5563" 
-                    strokeWidth="1.5"
-                    className="transition-all duration-300"
-                  />
-                  <text x="130" y={stepStage >= 3 ? "158" : "140"} fill="#E5E7EB" fontSize="8" textAnchor="middle" fontFamily="monospace">
-                    MODULAR FLOOR TILE
-                  </text>
-
-                  {/* Foot Icon / Silhouette */}
-                  <g 
-                    transform={`translate(110, ${
-                      stepStage === 0 ? "50" : stepStage === 1 ? "80" : stepStage >= 2 ? "110" : "110"
-                    })`}
-                    className="transition-all duration-300"
-                  >
-                    <path
-                      d="M 10 0 C 25 0 35 15 35 30 C 35 40 20 45 10 45 C 5 45 0 35 0 20 C 0 8 5 0 10 0 Z"
-                      fill={stepStage >= 2 ? "#10B981" : "#6B7280"}
-                      opacity="0.9"
-                    />
-                    <text x="45" y="25" fill="#E5E7EB" fontSize="10" fontFamily="monospace">COMMUTER FOOT</text>
-                  </g>
-
-                  {/* Energy Pulse Wire to Rectifier (Stage 4) */}
-                  <path
-                    d="M 170 155 L 260 155 L 260 120 L 320 120"
-                    fill="none"
-                    stroke={stepStage >= 4 ? "#10B981" : "#374151"}
-                    strokeWidth={stepStage >= 4 ? "3" : "1.5"}
-                    strokeDasharray={stepStage >= 4 ? "4 2" : "none"}
-                    className="transition-all duration-300"
-                  />
-
-                  {/* Rectifier Bridge Box */}
-                  <rect x="320" y="95" width="110" height="50" rx="6" fill="#1F2937" stroke={stepStage >= 4 ? "#10B981" : "#4B5563"} strokeWidth="1.5" />
-                  <text x="375" y="115" fill="#E5E7EB" fontSize="9" textAnchor="middle" fontFamily="monospace" fontWeight="bold">FULL-BRIDGE</text>
-                  <text x="375" y="130" fill="#9CA3AF" fontSize="8" textAnchor="middle" fontFamily="monospace">AC ➔ DC RECTIFIER</text>
-
-                  {/* Wire to Storage Capacitor */}
-                  <path
-                    d="M 430 120 L 490 120"
-                    fill="none"
-                    stroke={stepStage >= 5 ? "#F59E0B" : "#374151"}
-                    strokeWidth={stepStage >= 5 ? "3" : "1.5"}
-                    strokeDasharray={stepStage >= 5 ? "4 2" : "none"}
-                  />
-
-                  {/* Storage Circuit (Stage 5) */}
-                  <rect x="490" y="90" width="120" height="60" rx="6" fill="#111827" stroke={stepStage >= 5 ? "#F59E0B" : "#374151"} strokeWidth="1.5" />
-                  <text x="550" y="112" fill="#F59E0B" fontSize="9" textAnchor="middle" fontFamily="monospace" fontWeight="bold">STORAGE BUFFER</text>
-                  <text x="550" y="127" fill="#9CA3AF" fontSize="8" textAnchor="middle" fontFamily="monospace">ELECTROLYTIC CAP</text>
-                  <text x="550" y="141" fill="#10B981" fontSize="10" textAnchor="middle" fontFamily="monospace" fontWeight="bold">
-                    {stepStage === 5 ? "PULSE CAPTURED!" : "READY"}
-                  </text>
-
-                  {/* Auxiliary Indicator LED (Stage 6) */}
-                  <g transform="translate(630, 105)">
-                    <circle cx="15" cy="15" r="14" fill={stepStage >= 5 ? "#10B981" : "#1F2937"} stroke="#374151" strokeWidth="1.5" />
-                    <circle cx="15" cy="15" r="8" fill={stepStage >= 5 ? "#34D399" : "#374151"} />
-                    <text x="15" y="42" fill="#9CA3AF" fontSize="7" textAnchor="middle" fontFamily="monospace">MICRO-LED</text>
-                  </g>
-                </svg>
-              </div>
-
-              {/* 6 Stage Labels Explanation */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs font-mono">
-                {[
-                  { num: '1', title: 'Approach', desc: 'Commuter nears shelter tile', active: stepStage === 1 },
-                  { num: '2', title: 'Contact', desc: 'Foot exerts ~600N downward force', active: stepStage === 2 },
-                  { num: '3', title: 'Compression', desc: 'Tile displaces 1.5mm; PZT strains', active: stepStage === 3 },
-                  { num: '4', title: 'Rectification', desc: 'Bridge diode converts AC spike to DC', active: stepStage === 4 },
-                  { num: '5', title: 'Buffering', desc: 'Charge stored in low-ESR capacitor', active: stepStage === 5 },
-                  { num: '6', title: 'Indicator', desc: 'Low-power status pulse registered', active: stepStage >= 5 },
-                ].map((st) => (
-                  <div
-                    key={st.num}
-                    className={`p-2 rounded-lg border transition-all ${
-                      st.active
-                        ? 'bg-emerald-950/80 border-emerald-500 text-white shadow-xs'
-                        : 'bg-neutral-900 border-neutral-800 text-neutral-400'
-                    }`}
-                  >
-                    <span className={`text-[10px] font-bold block ${st.active ? 'text-emerald-400' : 'text-neutral-500'}`}>
-                      STAGE {st.num}
-                    </span>
-                    <strong className="text-white block text-[11px]">{st.title}</strong>
-                    <span className="text-[10px] text-neutral-400 leading-tight block mt-0.5">{st.desc}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* REALISTIC ENGINEERING DISCLOSURE: INTERMITTENT MICRO-POWER */}
-            <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 space-y-2 text-xs leading-relaxed text-neutral-700 font-sans">
-              <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-neutral-900">
-                <AlertTriangle className="w-4 h-4 text-amber-600" />
-                <span>ENGINEERING REALITY CHECK: SCALE OF PIEZOELECTRIC HARVESTING</span>
-              </div>
-              <p>
-                Piezoelectric materials harvest mechanical stress to produce brief, high-voltage, low-current spikes. Under typical pedestrian conditions, a single step generates merely <strong>several milli-joules (mJ) to micro-joules (&mu;J)</strong> of recoverable energy.
-              </p>
-              <p>
-                <strong>This is NOT sufficient to independently power high-load station components</strong> such as cellular transceivers or large LED floodlights. In the SunStride vision, piezoelectric harvesting serves exclusively as an auxiliary trickle input for ultra-low-power RTC (real-time clock) backup or wake-up interrupt triggers during sunless monsoon periods.
-              </p>
-              <div className="font-mono text-[11px] text-neutral-500 pt-1 border-t border-neutral-200">
-                Scientific commitment: SunStride does not report fictional wattage figures or claim impossible kinetic yields.
-              </div>
-            </div>
-          </div>
-        </div>
+        <StepVoltSimulator reducedMotion={reducedMotion} isTabHidden={isTabHidden} />
       )}
 
       {/* ========================================================================= */}
@@ -1072,140 +817,7 @@ export const EnergyLab: React.FC<EnergyLabProps> = ({ onExploreModule }) => {
       {/* 6. INNOVATION D — BRAKEBACK: REGENERATIVE BRAKING CONCEPT */}
       {/* ========================================================================= */}
       {activeInnovation === 'brakeback' && (
-        <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-[#E2E4E8] p-4 sm:p-6 shadow-xs space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 pb-3">
-              <div>
-                <span className="text-[10px] font-mono font-bold text-sky-800 bg-sky-50 px-2 py-0.5 rounded border border-sky-200 uppercase">
-                  INNOVATION D · VEHICLE-LEVEL POWERTRAIN HARVESTING
-                </span>
-                <h3 className="text-xl font-bold font-display text-neutral-900 mt-1">
-                  BrakeBack — Vehicle Regenerative Deceleration Concept
-                </h3>
-                <p className="text-xs text-neutral-600 max-w-2xl">
-                  An appropriately equipped electric or hybrid transit bus captures kinetic energy during deceleration by operating its electric traction motor in generator mode.
-                </p>
-              </div>
-
-              {/* Action Button */}
-              <button
-                onClick={triggerRegenBraking}
-                disabled={isBrakeAnimActive}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-md bg-neutral-900 hover:bg-neutral-800 disabled:opacity-50 text-white font-mono text-xs font-bold transition-all cursor-pointer shadow-xs"
-              >
-                <BatteryCharging className="w-4 h-4 text-emerald-400" />
-                <span>DECELERATE & RECOVER BRAKE ENERGY</span>
-              </button>
-            </div>
-
-            {/* ANIMATED POWERTRAIN ENERGY FLUX STAGE */}
-            <div className="bg-[#14171C] text-white p-5 rounded-xl border border-neutral-800 space-y-4">
-              <div className="flex items-center justify-between text-xs font-mono border-b border-neutral-800 pb-2">
-                <span className="text-emerald-400 font-bold">VEHICLE POWERTRAIN STATE: {brakeMode.toUpperCase()}</span>
-                <span className="text-neutral-400">SPEED: {brakeBusSpeed} km/h • RECOVERED: {recoveredJoules} kJ</span>
-              </div>
-
-              {/* SVG Comparison & Powertrain Demonstration */}
-              <div className="h-64 w-full relative bg-neutral-950/80 rounded-lg border border-neutral-850 flex items-center justify-center overflow-hidden">
-                <svg viewBox="0 0 700 240" className="w-full h-full">
-                  {/* Road */}
-                  <rect x="0" y="170" width="700" height="70" fill="#1E293B" />
-                  <line x1="0" y1="170" x2="700" y2="170" stroke="#475569" strokeWidth="2" />
-                  {/* Station Stop Marker */}
-                  <rect x="520" y="110" width="12" height="60" fill="#374151" />
-                  <rect x="500" y="100" width="50" height="15" rx="3" fill="#D97706" />
-                  <text x="525" y="111" fill="#FFFFFF" fontSize="7" textAnchor="middle" fontFamily="monospace" fontWeight="bold">STATION STOP</text>
-
-                  {/* Electric Bus Chassis (X-Ray view) */}
-                  <g transform="translate(180, 75)">
-                    {/* Bus Outline */}
-                    <rect x="0" y="0" width="260" height="95" rx="10" fill="#111827" stroke="#3B82F6" strokeWidth="2" />
-                    <text x="130" y="20" fill="#93C5FD" fontSize="9" textAnchor="middle" fontFamily="monospace" fontWeight="bold">
-                      ELECTRIC TRANSIT VEHICLE (POWERTRAIN X-RAY)
-                    </text>
-
-                    {/* Onboard Traction Battery Pack (Center) */}
-                    <rect x="40" y="35" width="75" height="35" rx="4" fill="#1E3A8A" stroke={brakeMode === 'braking' ? "#10B981" : "#3B82F6"} strokeWidth="1.5" />
-                    <text x="77" y="52" fill="#E2E8F0" fontSize="8" textAnchor="middle" fontFamily="monospace" fontWeight="bold">HV BATTERY</text>
-                    <text x="77" y="63" fill="#10B981" fontSize="7" textAnchor="middle" fontFamily="monospace">
-                      {brakeMode === 'braking' ? "CHARGING ↑" : "PACK READY"}
-                    </text>
-
-                    {/* Bidirectional Inverter */}
-                    <rect x="130" y="38" width="40" height="30" rx="3" fill="#374151" stroke="#6B7280" strokeWidth="1" />
-                    <text x="150" y="55" fill="#FBBF24" fontSize="7" textAnchor="middle" fontFamily="monospace">INVERTER</text>
-
-                    {/* Traction Motor / Generator (Rear axle) */}
-                    <rect x="185" y="35" width="45" height="35" rx="4" fill="#047857" stroke={brakeMode === 'braking' ? "#34D399" : "#10B981"} strokeWidth="1.5" />
-                    <text x="207" y="52" fill="#FFFFFF" fontSize="8" textAnchor="middle" fontFamily="monospace" fontWeight="bold">MOTOR /</text>
-                    <text x="207" y="63" fill="#A7F3D0" fontSize="7" textAnchor="middle" fontFamily="monospace">
-                      {brakeMode === 'braking' ? "GENERATOR" : "TRACTION"}
-                    </text>
-
-                    {/* Animated Energy Flow Particles */}
-                    {brakeMode === 'braking' ? (
-                      // Deceleration: Energy flows FROM motor BACK to battery
-                      <g>
-                        <path d="M 185 52 L 115 52" fill="none" stroke="#10B981" strokeWidth="3" strokeDasharray="5 3" className="animate-pulse" />
-                        <polygon points="115,52 125,48 125,56" fill="#10B981" />
-                        <text x="150" y="32" fill="#10B981" fontSize="7" textAnchor="middle" fontFamily="monospace" fontWeight="bold">
-                          REGEN REVERSE FLUX ➔
-                        </text>
-                      </g>
-                    ) : (
-                      // Cruising: Energy flows from battery to motor
-                      <g>
-                        <path d="M 115 52 L 185 52" fill="none" stroke="#60A5FA" strokeWidth="2" strokeDasharray="4 2" />
-                        <polygon points="185,52 175,48 175,56" fill="#60A5FA" />
-                      </g>
-                    )}
-
-                    {/* Wheels */}
-                    <circle cx="35" cy="95" r="15" fill="#0F172A" stroke="#475569" strokeWidth="3" />
-                    <circle cx="215" cy="95" r="15" fill="#0F172A" stroke="#475569" strokeWidth="3" />
-                  </g>
-                </svg>
-              </div>
-
-              {/* Side-by-Side Comparison: Friction Brakes vs Regenerative Brakes */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
-                <div className="p-3 rounded-lg bg-neutral-900 border border-neutral-800 space-y-1">
-                  <div className="flex items-center justify-between text-neutral-400">
-                    <span className="font-bold text-rose-400">CONVENTIONAL FRICTION BRAKES</span>
-                    <span className="text-[10px]">100% THERMAL DISSIPATION</span>
-                  </div>
-                  <p className="text-[11px] text-neutral-300 font-sans leading-relaxed">
-                    Kinetic energy (E = &frac12;mv&sup2;) is converted entirely into wasted heat (250&deg;C+) via friction pads, creating rotor wear and brake dust particulates with zero electrical recovery.
-                  </p>
-                </div>
-
-                <div className="p-3 rounded-lg bg-emerald-950/50 border border-emerald-500/50 space-y-1">
-                  <div className="flex items-center justify-between text-emerald-300">
-                    <span className="font-bold">BRAKEBACK REGENERATIVE SYSTEM</span>
-                    <span className="text-[10px]">UP TO 60–70% CAPTURE</span>
-                  </div>
-                  <p className="text-[11px] text-neutral-200 font-sans leading-relaxed">
-                    The traction motor runs as a generator, creating electromagnetic counter-torque to slow the bus while steering recaptured electrons through the bidirectional inverter into onboard battery cells.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* MANDATORY HARDWARE SCOPE CLARIFICATION */}
-            <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 space-y-2 text-xs text-neutral-700 leading-relaxed font-sans">
-              <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-neutral-900">
-                <Info className="w-4 h-4 text-sky-600" />
-                <span>POWERTRAIN BOUNDARY & RFID INTEGRATION CLARIFICATION</span>
-              </div>
-              <p>
-                <strong>Vehicle-Level Concept:</strong> BrakeBack is an advanced vehicular powertrain technology implemented within the bus itself. It is <strong>NOT a feature built into the stationary SunStride bus stop structure</strong>.
-              </p>
-              <p>
-                <strong>No Misleading Association with RFID:</strong> SunStride's physical hardware prototype (ESP8266 and RC522) operates exclusively for transit vehicle identification and timetable broadcast. The RFID system does NOT harvest or process vehicle braking power.
-              </p>
-            </div>
-          </div>
-        </div>
+        <BrakeBackSimulator reducedMotion={reducedMotion} isTabHidden={isTabHidden} />
       )}
 
       {/* ========================================================================= */}

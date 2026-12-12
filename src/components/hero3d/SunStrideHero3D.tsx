@@ -6,6 +6,8 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   RotateCcw,
@@ -48,12 +50,15 @@ function smoothStep01(t: number): number {
 }
 
 export const SunStrideHero3D: React.FC = () => {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const [activePreset, setActivePreset] = useState<CameraPresetId>('overview');
   const [lightingMode, setLightingMode] = useState<LightingMode>('day');
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isFallbackFullscreen, setIsFallbackFullscreen] = useState<boolean>(false);
   const [livePhase, setLivePhase] = useState<string>('Bus 24A Approaching');
   const [webglUnavailable, setWebglUnavailable] = useState<boolean>(false);
 
@@ -83,6 +88,94 @@ export const SunStrideHero3D: React.FC = () => {
     cameraTransitionRef.current.pos.set(...preset.position);
     cameraTransitionRef.current.target.set(...preset.target);
     cameraTransitionRef.current.active = true;
+  };
+
+  useEffect(() => {
+    const syncNativeFs = () => {
+      const fsDoc = document as Document & { webkitFullscreenElement?: Element | null };
+      const activeEl = document.fullscreenElement || fsDoc.webkitFullscreenElement || null;
+      const inNative = activeEl === viewportRef.current;
+      if (inNative) {
+        setIsFullscreen(true);
+        setIsFallbackFullscreen(false);
+      } else if (!isFallbackFullscreen) {
+        setIsFullscreen(false);
+      }
+      window.dispatchEvent(new Event('resize'));
+    };
+
+    document.addEventListener('fullscreenchange', syncNativeFs);
+    document.addEventListener('webkitfullscreenchange', syncNativeFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncNativeFs);
+      document.removeEventListener('webkitfullscreenchange', syncNativeFs);
+    };
+  }, [isFallbackFullscreen]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    if (!isFallbackFullscreen) return () => cancelAnimationFrame(raf);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsFallbackFullscreen(false);
+        setIsFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    };
+  }, [isFallbackFullscreen]);
+
+  const handleToggleFullscreen = async () => {
+    const el = viewportRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    }) | null;
+    const fsDoc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+      webkitFullscreenEnabled?: boolean;
+    };
+
+    if (isFullscreen) {
+      if (document.fullscreenElement || fsDoc.webkitFullscreenElement) {
+        try {
+          if (document.exitFullscreen) await document.exitFullscreen();
+          else if (fsDoc.webkitExitFullscreen) await fsDoc.webkitExitFullscreen();
+        } catch {
+          // Ignore exit errors and reset local state
+        }
+      }
+      setIsFallbackFullscreen(false);
+      setIsFullscreen(false);
+      return;
+    }
+
+    if (!el) return;
+    const canNative = Boolean(
+      (document.fullscreenEnabled && el.requestFullscreen) ||
+        (fsDoc.webkitFullscreenEnabled && el.webkitRequestFullscreen)
+    );
+
+    if (canNative) {
+      try {
+        if (el.requestFullscreen) await el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+        setIsFullscreen(true);
+        setIsFallbackFullscreen(false);
+        return;
+      } catch {
+        // Blocked by iframe policy — smoothly expand to full viewport overlay
+      }
+    }
+
+    setIsFallbackFullscreen(true);
+    setIsFullscreen(true);
   };
 
   useEffect(() => {
@@ -242,6 +335,7 @@ export const SunStrideHero3D: React.FC = () => {
     };
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
+    window.addEventListener('resize', handleResize);
 
     // 8. Pause animation loop cleanly when browser tab is hidden
     let isTabHidden = document.hidden;
@@ -618,6 +712,7 @@ export const SunStrideHero3D: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       controls.removeEventListener('start', onControlStart);
       resizeObserver.disconnect();
+      window.removeEventListener('resize', handleResize);
       controls.dispose();
       textures.dispose();
       envTarget.dispose();
@@ -654,8 +749,15 @@ export const SunStrideHero3D: React.FC = () => {
 
   return (
     <div
+      ref={viewportRef}
       id="hero-3d-station-viewport"
-      className="relative w-full h-[440px] sm:h-[500px] lg:h-[525px] rounded-2xl overflow-hidden border border-[#CBD5E1] shadow-2xl bg-[#CDE7FB] select-none"
+      className={
+        isFallbackFullscreen
+          ? 'fixed inset-0 z-[9999] w-screen h-screen overflow-hidden bg-[#CDE7FB] select-none'
+          : isFullscreen
+          ? 'relative w-full h-full overflow-hidden bg-[#CDE7FB] select-none'
+          : 'relative w-full h-[440px] sm:h-[500px] lg:h-[525px] rounded-2xl overflow-hidden border border-[#CBD5E1] shadow-2xl bg-[#CDE7FB] select-none'
+      }
     >
       {/* Dedicated isolated WebGL mount container */}
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
@@ -672,8 +774,22 @@ export const SunStrideHero3D: React.FC = () => {
         </div>
       </div>
 
+      {/* Exit Fullscreen Quick Button (shown only while expanded in fullscreen) */}
+      {isFullscreen && (
+        <button
+          id="hero-3d-exit-fullscreen-top"
+          onClick={handleToggleFullscreen}
+          className="absolute top-3.5 right-3.5 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/25 text-white hover:text-amber-300 font-mono text-[11px] font-bold cursor-pointer shadow-sm transition-colors"
+          style={{ backgroundColor: 'rgba(15, 23, 42, 0.88)' }}
+          aria-label="Exit fullscreen 3D view"
+        >
+          <Minimize2 className="w-3.5 h-3.5" />
+          <span>Exit Fullscreen</span>
+        </button>
+      )}
+
       {/* Collapsible Bottom Control Dock (Zero Viewport Occlusion, Zero backdrop-blur) */}
-      <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center w-[95%] max-w-[610px]">
+      <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center w-[95%] max-w-[660px]">
         <button
           id="hero-3d-dock-toggle"
           onClick={() => setDockCollapsed((v) => !v)}
@@ -766,6 +882,20 @@ export const SunStrideHero3D: React.FC = () => {
                 aria-label="Reset camera angle"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                id="hero-3d-fullscreen-toggle"
+                onClick={handleToggleFullscreen}
+                className="p-1.5 rounded-md bg-slate-800/90 hover:bg-slate-700 text-emerald-300 cursor-pointer transition-colors"
+                title={isFullscreen ? 'Exit fullscreen' : 'View fullscreen'}
+                aria-label={isFullscreen ? 'Exit fullscreen 3D scene' : 'Open 3D scene in fullscreen'}
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                )}
               </button>
             </div>
           </div>

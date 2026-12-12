@@ -92,7 +92,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onSelectTab }) => {
     <div className="w-full bg-[#F4F5F7] text-[#1A1A1A]">
       {/* 1. HERO SECTION */}
       <section className="relative w-full border-b border-[#E2E4E8] bg-tech-grid pt-12 pb-20 overflow-hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
           {/* Scientific Status Tag with Official Logo */}
           <div className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-lg bg-[#E2E4E8]/90 border border-[#DCDFE4] text-[11px] font-mono font-semibold uppercase tracking-wider mb-3 text-[#374151] shadow-xs">
             <SunStrideLogo size={22} />
