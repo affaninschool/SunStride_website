@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  Building2,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -12,13 +13,14 @@ import {
   Play,
   RotateCcw,
   Sun,
+  Sunrise,
   Sunset,
 } from 'lucide-react';
 import { createAllHeroTextures, drawPidScreen } from './textures';
 import { buildBusStation, buildCityCar, buildEnvironment, buildSmartBus } from './builders';
 
-type CameraPresetId = 'overview' | 'solar' | 'rfid' | 'bay';
-type LightingMode = 'day' | 'golden';
+type CameraPresetId = 'overview' | 'solar' | 'rfid' | 'bay' | 'district';
+type TimeOfDay = 'morning' | 'noon' | 'golden';
 
 interface CameraPreset {
   id: CameraPresetId;
@@ -28,25 +30,98 @@ interface CameraPreset {
 }
 
 const CAMERA_PRESETS: CameraPreset[] = [
-  { id: 'overview', label: 'Station', position: [10.4, 6.2, 13.8], target: [-0.2, 1.4, 0.2] },
-  { id: 'solar', label: 'SunTrack', position: [5.2, 6.4, 5.8], target: [0.6, 3.2, -2.3] },
-  { id: 'rfid', label: 'RFID Gate', position: [-11.4, 3.6, 6.6], target: [-4.6, 1.4, 0.2] },
-  { id: 'bay', label: 'Bus Bay', position: [4.8, 2.7, 5.6], target: [0.4, 1.4, -1.4] },
+  { id: 'overview', label: 'Station', position: [11.5, 6.6, 15.2], target: [0.0, 1.8, -1.2] },
+  { id: 'solar', label: 'SunTrack', position: [5.0, 6.4, 5.2], target: [0.85, 3.6, -2.4] },
+  { id: 'rfid', label: 'RFID Gate', position: [-12.2, 3.8, 7.2], target: [-4.8, 1.4, 0.2] },
+  { id: 'bay', label: 'Bus Bay', position: [5.4, 2.8, 6.0], target: [0.4, 1.5, -1.2] },
+  { id: 'district', label: 'City View', position: [19.5, 11.5, 22.0], target: [0.0, 3.2, -5.0] },
 ];
+
+interface LightingStateConfig {
+  sunPos: [number, number, number];
+  sunOrbPos: [number, number, number];
+  sunColor: number;
+  sunIntensity: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  zenith: number;
+  horizon: number;
+  fog: number;
+  windowEmissive: number;
+  lampEmissive: number;
+  headlightOpacity: number;
+}
+
+const TIME_CONFIGS: Record<TimeOfDay, LightingStateConfig> = {
+  morning: {
+    sunPos: [-19, 13.5, 14],
+    sunOrbPos: [-24, 15.5, -34],
+    sunColor: 0xfff3d6,
+    sunIntensity: 2.35,
+    hemiSky: 0x9bd5ff,
+    hemiGround: 0x3b6e35,
+    hemiIntensity: 0.85,
+    zenith: 0x1d6fd6,
+    horizon: 0xddf2ff,
+    fog: 0xcde7fb,
+    windowEmissive: 0.14,
+    lampEmissive: 0.35,
+    headlightOpacity: 0.08,
+  },
+  noon: {
+    sunPos: [1.5, 25.0, 9.5],
+    sunOrbPos: [2.0, 29.0, -28],
+    sunColor: 0xffffff,
+    sunIntensity: 2.6,
+    hemiSky: 0xbae6fd,
+    hemiGround: 0x4d7c41,
+    hemiIntensity: 0.96,
+    zenith: 0x0284c7,
+    horizon: 0xe0f2fe,
+    fog: 0xd8effd,
+    windowEmissive: 0.06,
+    lampEmissive: 0.2,
+    headlightOpacity: 0.05,
+  },
+  golden: {
+    sunPos: [21, 7.2, 12],
+    sunOrbPos: [24, 7.6, -32],
+    sunColor: 0xff9a44,
+    sunIntensity: 2.05,
+    hemiSky: 0xfdba74,
+    hemiGround: 0x2c3b29,
+    hemiIntensity: 0.56,
+    zenith: 0x312e81,
+    horizon: 0xfdb97d,
+    fog: 0xf6c58f,
+    windowEmissive: 0.92,
+    lampEmissive: 2.0,
+    headlightOpacity: 0.32,
+  },
+};
 
 // Reusable math scratch objects outside render loop (zero GC)
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
-const _fogDay = new THREE.Color(0xcde7fb);
-const _fogGolden = new THREE.Color(0xf6c58f);
-const _zenithDay = new THREE.Color(0x1d6fd6);
-const _horizonDay = new THREE.Color(0xddf2ff);
-const _zenithGolden = new THREE.Color(0x312e81);
-const _horizonGolden = new THREE.Color(0xfdb97d);
+const _targetColor = new THREE.Color();
+const _targetGround = new THREE.Color();
+const _targetSunColor = new THREE.Color();
+const _sunVec = new THREE.Vector3();
+const _sunDir = new THREE.Vector3();
+const _actuatorTarget = new THREE.Vector3();
+const _actuatorBase = new THREE.Vector3();
+const _actuatorWorldTarget = new THREE.Vector3();
 
 function smoothStep01(t: number): number {
   const c = Math.max(0, Math.min(1, t));
   return c * c * (3 - 2 * c);
+}
+
+function moveTowards(current: number, target: number, maxDelta: number): number {
+  const diff = target - current;
+  if (Math.abs(diff) <= maxDelta) return target;
+  return current + Math.sign(diff) * maxDelta;
 }
 
 export const SunStrideHero3D: React.FC = () => {
@@ -54,17 +129,17 @@ export const SunStrideHero3D: React.FC = () => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const [activePreset, setActivePreset] = useState<CameraPresetId>('overview');
-  const [lightingMode, setLightingMode] = useState<LightingMode>('day');
+  const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('morning');
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isFallbackFullscreen, setIsFallbackFullscreen] = useState<boolean>(false);
   const [livePhase, setLivePhase] = useState<string>('Bus 24A Approaching');
+  const [trackerStatus, setTrackerStatus] = useState<'Locked' | 'Slewing'>('Locked');
   const [webglUnavailable, setWebglUnavailable] = useState<boolean>(false);
 
-  // Mutable refs read inside animation loop without recreating WebGL context
   const isPlayingRef = useRef<boolean>(true);
-  const lightingModeRef = useRef<LightingMode>('day');
+  const timeOfDayRef = useRef<TimeOfDay>('morning');
   const cameraTransitionRef = useRef<{
     active: boolean;
     pos: THREE.Vector3;
@@ -80,8 +155,8 @@ export const SunStrideHero3D: React.FC = () => {
   }, [isPlaying]);
 
   useEffect(() => {
-    lightingModeRef.current = lightingMode;
-  }, [lightingMode]);
+    timeOfDayRef.current = timeOfDay;
+  }, [timeOfDay]);
 
   const handleSelectPreset = (preset: CameraPreset) => {
     setActivePreset(preset.id);
@@ -170,7 +245,7 @@ export const SunStrideHero3D: React.FC = () => {
         setIsFallbackFullscreen(false);
         return;
       } catch {
-        // Blocked by iframe policy — smoothly expand to full viewport overlay
+        // Blocked by iframe policy — expand cleanly to full viewport overlay
       }
     }
 
@@ -182,7 +257,6 @@ export const SunStrideHero3D: React.FC = () => {
     const container = mountRef.current;
     if (!container) return;
 
-    // 1. Software WebGL probe
     const isSoftwareGl = (() => {
       try {
         const probeCanvas = document.createElement('canvas');
@@ -214,7 +288,7 @@ export const SunStrideHero3D: React.FC = () => {
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.1;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = !isSoftwareGl;
@@ -224,23 +298,25 @@ export const SunStrideHero3D: React.FC = () => {
     renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
 
-    // 2. Scene, Fog & Studio IBL Environment
+    const initCfg = TIME_CONFIGS.morning;
+
     const scene = new THREE.Scene();
-    scene.background = _fogDay.clone();
-    scene.fog = new THREE.FogExp2(0xcde7fb, 0.014);
+    scene.background = new THREE.Color(initCfg.fog);
+    scene.fog = new THREE.FogExp2(initCfg.fog, 0.0115);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envTarget.texture;
     pmremGenerator.dispose();
 
-    // 3. Sky Gradient Dome Shader
+    // Atmospheric Sky Dome with Sun Disc Glow aligned to sun direction
     const skyUniforms = {
-      uZenith: { value: _zenithDay.clone() },
-      uHorizon: { value: _horizonDay.clone() },
+      uZenith: { value: new THREE.Color(initCfg.zenith) },
+      uHorizon: { value: new THREE.Color(initCfg.horizon) },
+      uSunDir: { value: new THREE.Vector3(...initCfg.sunOrbPos).normalize() },
     };
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(115, 28, 18),
+      new THREE.SphereGeometry(140, 28, 18),
       new THREE.ShaderMaterial({
         uniforms: skyUniforms,
         side: THREE.BackSide,
@@ -256,10 +332,14 @@ export const SunStrideHero3D: React.FC = () => {
         fragmentShader: `
           uniform vec3 uZenith;
           uniform vec3 uHorizon;
+          uniform vec3 uSunDir;
           varying vec3 vWorldPos;
           void main() {
-            float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
-            vec3 col = mix(uHorizon, uZenith, pow(h, 0.58));
+            vec3 dir = normalize(vWorldPos);
+            float h = clamp(dir.y, 0.0, 1.0);
+            vec3 col = mix(uHorizon, uZenith, pow(h, 0.56));
+            float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+            col += vec3(1.0, 0.85, 0.55) * pow(sunDot, 14.0) * 0.32;
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -267,18 +347,17 @@ export const SunStrideHero3D: React.FC = () => {
     );
     scene.add(skyDome);
 
-    // 4. Camera & OrbitControls
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.2, 220);
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.2, 260);
     camera.position.set(...CAMERA_PRESETS[0].position);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(...CAMERA_PRESETS[0].target);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
-    controls.minDistance = 5.5;
-    controls.maxDistance = 32;
-    controls.minPolarAngle = 0.18;
-    controls.maxPolarAngle = Math.PI * 0.465; // stay above ground
+    controls.minDistance = 4.5;
+    controls.maxDistance = 44;
+    controls.minPolarAngle = 0.16;
+    controls.maxPolarAngle = Math.PI * 0.468;
     controls.enablePan = true;
     controls.update();
 
@@ -287,44 +366,47 @@ export const SunStrideHero3D: React.FC = () => {
     };
     controls.addEventListener('start', onControlStart);
 
-    // 5. Three-Point Warm/Cool Studio + Daylight Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0x9bd5ff, 0x3b6e35, 0.85);
+    // Lighting Rig with wide shadow coverage for buildings & bus bay
+    const hemiLight = new THREE.HemisphereLight(
+      initCfg.hemiSky,
+      initCfg.hemiGround,
+      initCfg.hemiIntensity
+    );
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff4d6, 2.4);
-    sunLight.position.set(-14, 18, 12);
+    const sunLight = new THREE.DirectionalLight(initCfg.sunColor, initCfg.sunIntensity);
+    sunLight.position.set(...initCfg.sunPos);
     sunLight.castShadow = !isSoftwareGl;
-    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 55;
-    sunLight.shadow.camera.left = -18;
-    sunLight.shadow.camera.right = 18;
-    sunLight.shadow.camera.top = 14;
-    sunLight.shadow.camera.bottom = -14;
+    sunLight.shadow.camera.far = 78;
+    sunLight.shadow.camera.left = -28;
+    sunLight.shadow.camera.right = 28;
+    sunLight.shadow.camera.top = 22;
+    sunLight.shadow.camera.bottom = -22;
     sunLight.shadow.bias = -0.0005;
-    sunLight.shadow.normalBias = 0.02;
+    sunLight.shadow.normalBias = 0.025;
     scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.75);
-    rimLight.position.set(14, 9, -14);
+    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.72);
+    rimLight.position.set(14, 11, -18);
     scene.add(rimLight);
 
-    // 6. Procedural Textures & Composite 3D Assemblies
+    // Build Procedural Assets & World
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const textures = createAllHeroTextures(maxAnisotropy);
     const environment = buildEnvironment(textures);
     const station = buildBusStation(textures, isSoftwareGl);
     const bus = buildSmartBus(textures, isSoftwareGl);
-    const car = buildCityCar(textures, 0xf97316);
+    const carOrange = buildCityCar(textures, 0xf97316);
+    const carCobalt = buildCityCar(textures, 0x2563eb);
 
-    scene.add(environment.group, station.group, bus.group, car.group);
+    scene.add(environment.group, station.group, bus.group, carOrange.group, carCobalt.group);
 
-    // Compile shaders upfront on GPU devices to avoid first-frame hitch
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
-    // 7. ResizeObserver for responsive container sizing
     const handleResize = () => {
       if (!container) return;
       const w = Math.max(container.clientWidth, 280);
@@ -337,22 +419,49 @@ export const SunStrideHero3D: React.FC = () => {
     resizeObserver.observe(container);
     window.addEventListener('resize', handleResize);
 
-    // 8. Pause animation loop cleanly when browser tab is hidden
     let isTabHidden = document.hidden;
     const onVisibilityChange = () => {
       isTabHidden = document.hidden;
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
-    // 9. Animation State & Frame Loop
+    // -------------------------------------------------------------------------
+    // CLOSED-LOOP REAL SUNTRACK STATE (holds steady when sun-locked!)
+    // -------------------------------------------------------------------------
+    const computeSunTrackerAngles = (sunPos: THREE.Vector3) => {
+      _sunDir.copy(sunPos).normalize();
+      // Azimuth rotation around Y (front of station faces +Z, sun arcs from -X to +X)
+      const desiredYaw = THREE.MathUtils.clamp(Math.atan2(_sunDir.x, _sunDir.z), -1.05, 1.05);
+      // Elevation tilt around local X (tilting panel toward the sun elevation)
+      const horiz = Math.hypot(_sunDir.x, _sunDir.z);
+      const desiredTilt = THREE.MathUtils.clamp(Math.atan2(horiz, Math.max(0.15, _sunDir.y)), 0.08, 0.78);
+      return { desiredYaw, desiredTilt };
+    };
+
+    const initialAngles = computeSunTrackerAngles(sunLight.position);
+    let trackerYaw = initialAngles.desiredYaw;
+    let trackerTilt = initialAngles.desiredTilt;
+    let trackerIsSlewing = false;
+    let lastTrackerLabel: 'Locked' | 'Slewing' = 'Locked';
+    station.solarAzimuthPivot.rotation.y = trackerYaw;
+    station.solarTiltPivot.rotation.x = trackerTilt;
+
+    // Animation State
     let frameId = 0;
     let disposed = false;
-    let simTime = 2.6; // start right as Bus 24A approaches RFID zone so first glance is dynamic!
+    let simTime = 3.2; // Start as Bus 24A approaches the RFID gate
     let lastClockMs = performance.now();
-    let prevBusX = -14;
-    let prevCarX = 16;
+    let prevBusX = -15;
+    let prevCar1X = 18;
+    let prevCar2X = -6;
     let lastPidState = '';
-    let goldenBlend = 0; // 0 = sunny day, 1 = golden hour
+
+    // Smooth current lighting values
+    const curSunPos = new THREE.Vector3(...initCfg.sunPos);
+    const curOrbPos = new THREE.Vector3(...initCfg.sunOrbPos);
+    let curWindowEmissive = initCfg.windowEmissive;
+    let curLampEmissive = initCfg.lampEmissive;
+    let curHeadlightOpacity = initCfg.headlightOpacity;
 
     const setPhaseText = (label: string) => {
       setLivePhase((prev) => (prev === label ? prev : label));
@@ -393,103 +502,247 @@ export const SunStrideHero3D: React.FC = () => {
         simTime += rawDt;
       }
 
-      // Smooth Day <-> Golden Hour Lighting Interpolation
-      const targetBlend = lightingModeRef.current === 'golden' ? 1 : 0;
-      goldenBlend = THREE.MathUtils.damp(goldenBlend, targetBlend, 4.5, rawDt);
+      // -----------------------------------------------------------------------
+      // 1. REAL TIME-OF-DAY LIGHTING INTERPOLATION
+      // -----------------------------------------------------------------------
+      const targetCfg = TIME_CONFIGS[timeOfDayRef.current];
+      const dampLambda = 3.2;
 
-      skyUniforms.uZenith.value.copy(_zenithDay).lerp(_zenithGolden, goldenBlend);
-      skyUniforms.uHorizon.value.copy(_horizonDay).lerp(_horizonGolden, goldenBlend);
+      _sunVec.set(targetCfg.sunPos[0], targetCfg.sunPos[1], targetCfg.sunPos[2]);
+      curSunPos.lerp(_sunVec, 1 - Math.exp(-dampLambda * rawDt));
+      sunLight.position.copy(curSunPos);
+
+      _sunVec.set(targetCfg.sunOrbPos[0], targetCfg.sunOrbPos[1], targetCfg.sunOrbPos[2]);
+      curOrbPos.lerp(_sunVec, 1 - Math.exp(-dampLambda * rawDt));
+      environment.sunGroup.position.copy(curOrbPos);
+
+      skyUniforms.uSunDir.value.copy(curOrbPos).normalize();
+      _targetColor.setHex(targetCfg.zenith);
+      skyUniforms.uZenith.value.lerp(_targetColor, 1 - Math.exp(-dampLambda * rawDt));
+      _targetColor.setHex(targetCfg.horizon);
+      skyUniforms.uHorizon.value.lerp(_targetColor, 1 - Math.exp(-dampLambda * rawDt));
+
+      _targetColor.setHex(targetCfg.fog);
+      (scene.background as THREE.Color).lerp(_targetColor, 1 - Math.exp(-dampLambda * rawDt));
       if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.copy(_fogDay).lerp(_fogGolden, goldenBlend);
+        scene.fog.color.lerp(_targetColor, 1 - Math.exp(-dampLambda * rawDt));
       }
-      (scene.background as THREE.Color).copy(_fogDay).lerp(_fogGolden, goldenBlend);
 
-      sunLight.intensity = THREE.MathUtils.lerp(2.4, 2.0, goldenBlend);
-      sunLight.color.setHex(0xfff4d6).lerp(new THREE.Color(0xff9b4a), goldenBlend);
-      sunLight.position.set(
-        THREE.MathUtils.lerp(-14, -22, goldenBlend),
-        THREE.MathUtils.lerp(18, 7.5, goldenBlend),
-        12
+      sunLight.intensity = THREE.MathUtils.damp(
+        sunLight.intensity,
+        targetCfg.sunIntensity,
+        dampLambda,
+        rawDt
       );
-      hemiLight.intensity = THREE.MathUtils.lerp(0.88, 0.55, goldenBlend);
+      _targetSunColor.setHex(targetCfg.sunColor);
+      sunLight.color.lerp(_targetSunColor, 1 - Math.exp(-dampLambda * rawDt));
 
-      environment.sunGroup.position.set(
-        THREE.MathUtils.lerp(-16, -24, goldenBlend),
-        THREE.MathUtils.lerp(16, 6.2, goldenBlend),
-        -24
+      _targetColor.setHex(targetCfg.hemiSky);
+      _targetGround.setHex(targetCfg.hemiGround);
+      hemiLight.color.lerp(_targetColor, 1 - Math.exp(-dampLambda * rawDt));
+      hemiLight.groundColor.lerp(_targetGround, 1 - Math.exp(-dampLambda * rawDt));
+      hemiLight.intensity = THREE.MathUtils.damp(
+        hemiLight.intensity,
+        targetCfg.hemiIntensity,
+        dampLambda,
+        rawDt
       );
 
-      // Streetlamp & Bus Headlight brightness boost in Golden Hour
+      curWindowEmissive = THREE.MathUtils.damp(
+        curWindowEmissive,
+        targetCfg.windowEmissive,
+        dampLambda,
+        rawDt
+      );
+      environment.buildingWindowMats.forEach((m) => {
+        m.emissiveIntensity = curWindowEmissive;
+      });
+
+      curLampEmissive = THREE.MathUtils.damp(
+        curLampEmissive,
+        targetCfg.lampEmissive,
+        dampLambda,
+        rawDt
+      );
       environment.lampGlowMats.forEach((m) => {
-        m.emissiveIntensity = THREE.MathUtils.lerp(0.35, 1.9, goldenBlend);
+        m.emissiveIntensity = curLampEmissive;
       });
+
+      curHeadlightOpacity = THREE.MathUtils.damp(
+        curHeadlightOpacity,
+        targetCfg.headlightOpacity,
+        dampLambda,
+        rawDt
+      );
       bus.headlightCones.forEach((cone) => {
-        const mat = cone.material as THREE.MeshBasicMaterial;
-        mat.opacity = THREE.MathUtils.lerp(0.08, 0.28, goldenBlend);
+        (cone.material as THREE.MeshBasicMaterial).opacity = curHeadlightOpacity;
       });
-      station.canopyStripMat.emissiveIntensity = THREE.MathUtils.lerp(0.65, 1.5, goldenBlend);
+      station.canopyStripMat.emissiveIntensity = THREE.MathUtils.damp(
+        station.canopyStripMat.emissiveIntensity,
+        timeOfDayRef.current === 'golden' ? 1.55 : 0.72,
+        dampLambda,
+        rawDt
+      );
 
-      // SunTrack Solar Panels gentle sun-seeking oscillation
-      const sunTrackAngle = Math.sin(simTime * 0.45) * 0.16 + goldenBlend * 0.22;
-      station.solarPivot.rotation.z = sunTrackAngle;
-      station.solarPivot.rotation.x = 0.18;
+      // -----------------------------------------------------------------------
+      // 2. REAL CLOSED-LOOP SUNTRACK TRACKER (DEADBAND + ACTUATOR SLEW -> LOCKED!)
+      // -----------------------------------------------------------------------
+      const { desiredYaw, desiredTilt } = computeSunTrackerAngles(curSunPos);
+      const yawErr = Math.abs(desiredYaw - trackerYaw);
+      const tiltErr = Math.abs(desiredTilt - trackerTilt);
+      const maxErr = Math.max(yawErr, tiltErr);
 
-      // Drifting Clouds
+      // Deadband hysteresis: starts slewing if sun moves > ~1.1 deg, stops & locks steady below 0.3 deg!
+      if (!trackerIsSlewing && maxErr > 0.02) {
+        trackerIsSlewing = true;
+      } else if (trackerIsSlewing && maxErr < 0.004) {
+        trackerIsSlewing = false;
+        trackerYaw = desiredYaw;
+        trackerTilt = desiredTilt;
+      }
+
+      if (trackerIsSlewing && !isTabHidden) {
+        const slewStep = 0.58 * rawDt; // Realistic ~33 deg/s motorized actuator speed
+        trackerYaw = moveTowards(trackerYaw, desiredYaw, slewStep);
+        trackerTilt = moveTowards(trackerTilt, desiredTilt, slewStep * 0.75);
+      }
+
+      station.solarAzimuthPivot.rotation.y = trackerYaw;
+      station.solarTiltPivot.rotation.x = trackerTilt;
+
+      // Update physical linear actuator rod connecting pedestal to tilting panel rear underside lug
+      _actuatorBase.set(0, -0.02, -0.26);
+      _actuatorTarget.set(0, 0.28 + Math.sin(trackerTilt) * 0.55, -0.55 * Math.cos(trackerTilt));
+      _actuatorWorldTarget.copy(_actuatorTarget);
+      station.solarAzimuthPivot.localToWorld(_actuatorWorldTarget);
+      station.actuatorCylinder.lookAt(_actuatorWorldTarget);
+      station.actuatorCylinder.rotateX(Math.PI / 2);
+      const actDist = _actuatorBase.distanceTo(_actuatorTarget);
+      station.actuatorRod.scale.y = Math.max(0.45, Math.min(1.55, actDist * 1.45));
+
+      // LDR sensor status LED: Amber while slewing, steady Emerald when sun-locked
+      if (trackerIsSlewing) {
+        station.ldrStatusMat.color.setHex(0xf59e0b);
+        station.ldrStatusMat.emissive.setHex(0xf59e0b);
+        if (lastTrackerLabel !== 'Slewing') {
+          lastTrackerLabel = 'Slewing';
+          setTrackerStatus('Slewing');
+        }
+      } else {
+        station.ldrStatusMat.color.setHex(0x10b981);
+        station.ldrStatusMat.emissive.setHex(0x10b981);
+        if (lastTrackerLabel !== 'Locked') {
+          lastTrackerLabel = 'Locked';
+          setTrackerStatus('Locked');
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // 3. ROOFTOP HVAC CHILLERS, CLOUDS & CROSSWALK SAFETY BEACONS
+      // -----------------------------------------------------------------------
+      if (isPlayingRef.current && !isTabHidden) {
+        environment.hvacFans.forEach((fan, idx) => {
+          fan.rotation.y += rawDt * (5.2 + (idx % 3) * 0.9);
+        });
+        bus.hvacFan.rotation.y += rawDt * 7.5;
+      }
+
       environment.clouds.forEach((c) => {
-        const xPos = ((c.baseX + simTime * c.speed + 35) % 70) - 35;
+        const xPos = ((c.baseX + simTime * c.speed + 42) % 84) - 42;
         c.group.position.x = xPos;
       });
 
+      const beaconPulse = Math.sin(simTime * 5.0) > 0 ? 1.65 : 0.22;
+      environment.crosswalkBeaconMats.forEach((m) => {
+        m.emissiveIntensity = beaconPulse;
+      });
+
       // -----------------------------------------------------------------------
-      // BUS TRANSIT KINEMATICS (16-Second Smooth Loop)
+      // 4. BUS 24A TRANSIT, SUSPENSION, DOORS & BOARDING LOOP (18s CYCLE)
       // -----------------------------------------------------------------------
-      const cycle = simTime % 16;
-      let busX = -26;
-      let busZ = 1.65;
+      const cycle = simTime % 18;
+      let busX = -30;
+      let busZ = 1.75;
       let busYaw = 0;
+      let busPitch = 0;
       let isBraking = false;
+      let turnBlinkRight = false;
+      let turnBlinkLeft = false;
+      let doorOpenAmount = 0;
       let rfidActive = false;
       let roadVoltActive = false;
       let pidStateKey = 'approaching';
 
       if (cycle < 5.0) {
-        // Phase 1: Cruising approach (-26 -> -5.5)
+        // Phase 1: Cruising approach & RFID Interrogation (-30 -> -6.0)
         const p = cycle / 5.0;
-        busX = THREE.MathUtils.lerp(-26, -5.5, p);
-        busZ = 1.65;
-        rfidActive = busX > -11.5 && busX < -4.5;
+        busX = THREE.MathUtils.lerp(-30, -6.0, p);
+        busZ = 1.75;
+        rfidActive = busX > -12.0 && busX < -4.8;
+        turnBlinkRight = busX > -8.5;
         pidStateKey = rfidActive ? 'rfid' : 'approaching';
-      } else if (cycle < 7.2) {
-        // Phase 2: Pull-in bay + RoadVolt speed-breaker pass (-5.5 -> +0.2)
-        const p = smoothStep01((cycle - 5.0) / 2.2);
-        busX = THREE.MathUtils.lerp(-5.5, 0.2, p);
-        busZ = THREE.MathUtils.lerp(1.65, 1.12, p);
-        busYaw = Math.sin(p * Math.PI) * 0.1;
-        isBraking = p > 0.35;
-        roadVoltActive = busX > -6.5 && busX < -2.2;
+      } else if (cycle < 7.8) {
+        // Phase 2: Pull into Bay 1 over RoadVolt speed-breaker (-6.0 -> +0.25)
+        const rawP = (cycle - 5.0) / 2.8;
+        const p = smoothStep01(rawP);
+        busX = THREE.MathUtils.lerp(-6.0, 0.25, p);
+        busZ = THREE.MathUtils.lerp(1.75, 1.08, p);
+        busYaw = Math.sin(p * Math.PI) * 0.11;
+        isBraking = rawP > 0.32;
+        turnBlinkRight = rawP < 0.85;
+        roadVoltActive = busX > -6.5 && busX < -2.3;
+        // Realistic suspension bump over RoadVolt + gentle brake nose-dive
+        const bump = roadVoltActive ? Math.sin((busX + 6.5) * 2.8) * 0.025 : 0;
+        const dive = isBraking ? Math.sin(Math.min(1, (rawP - 0.32) / 0.68) * Math.PI) * -0.028 : 0;
+        busPitch = bump + dive;
         pidStateKey = 'arriving';
-      } else if (cycle < 11.2) {
-        // Phase 3: Docked at SunStride Bus Shelter
-        busX = 0.2;
-        busZ = 1.12;
+      } else if (cycle < 13.0) {
+        // Phase 3: Docked at Bay 1 — Doors open, Commuter boards!
+        const dockP = (cycle - 7.8) / 5.2;
+        busX = 0.25;
+        busZ = 1.08;
         busYaw = 0;
         isBraking = true;
+        busPitch = 0;
+        if (dockP < 0.16) {
+          doorOpenAmount = smoothStep01(dockP / 0.16);
+        } else if (dockP < 0.84) {
+          doorOpenAmount = 1;
+        } else {
+          doorOpenAmount = 1 - smoothStep01((dockP - 0.84) / 0.16);
+        }
+        turnBlinkLeft = dockP > 0.86;
         pidStateKey = 'docked';
       } else {
-        // Phase 4: Smooth acceleration & departure (+0.2 -> +28)
-        const rawP = (cycle - 11.2) / 4.8;
+        // Phase 4: Merge out & accelerate down corridor (+0.25 -> +32)
+        const rawP = (cycle - 13.0) / 5.0;
         const p = rawP * rawP * (1.75 - 0.75 * rawP);
-        busX = THREE.MathUtils.lerp(0.2, 28, p);
-        const mergeP = smoothStep01(rawP * 2.5);
-        busZ = THREE.MathUtils.lerp(1.12, 1.65, mergeP);
-        busYaw = -Math.sin(mergeP * Math.PI) * 0.08;
+        busX = THREE.MathUtils.lerp(0.25, 32, p);
+        const mergeP = smoothStep01(rawP * 2.4);
+        busZ = THREE.MathUtils.lerp(1.08, 1.75, mergeP);
+        busYaw = -Math.sin(mergeP * Math.PI) * 0.09;
+        turnBlinkLeft = rawP < 0.35;
+        busPitch = rawP < 0.22 ? 0.018 * Math.sin((rawP / 0.22) * Math.PI) : 0;
         pidStateKey = 'departed';
       }
 
       bus.group.position.set(busX, 0.025, busZ);
       bus.group.rotation.y = busYaw;
+      bus.chassisTiltGroup.rotation.z = busPitch;
 
-      // Wheel angular spin synchronized with real distance covered
+      // Animated sliding doors (curb side)
+      bus.frontDoorLeft.position.x = 2.26 - doorOpenAmount * 0.48;
+      bus.frontDoorRight.position.x = 2.84 + doorOpenAmount * 0.48;
+      bus.rearDoorLeft.position.x = -0.24 - doorOpenAmount * 0.46;
+      bus.rearDoorRight.position.x = 0.32 + doorOpenAmount * 0.46;
+
+      // Turn indicator blinkers
+      const blinkerOn = (turnBlinkRight || turnBlinkLeft) && Math.sin(simTime * 9.0) > 0;
+      bus.turnSignalMats.forEach((m) => {
+        m.emissiveIntensity = blinkerOn ? 2.4 : 0.12;
+      });
+
+      // Synchronized wheel spin
       const busDeltaX = busX - prevBusX;
       if (Math.abs(busDeltaX) < 12) {
         const rotDelta = -busDeltaX / 0.42;
@@ -499,30 +752,51 @@ export const SunStrideHero3D: React.FC = () => {
       }
       prevBusX = busX;
 
-      // Brake lights glow
       bus.brakeMats.forEach((m) => {
-        m.emissiveIntensity = isBraking ? 2.1 : 0.65;
+        m.emissiveIntensity = isBraking ? 2.2 : 0.65;
       });
 
+      // Commuter boarding animation synced with docked open doors
+      let bpZ = 0.25;
+      let bpStride = 0;
+      if (cycle >= 8.2 && cycle < 12.2) {
+        const boardP = (cycle - 8.2) / 4.0;
+        if (boardP < 0.42) {
+          bpZ = THREE.MathUtils.lerp(0.25, 1.28, smoothStep01(boardP / 0.42));
+          bpStride = (boardP / 0.42) * Math.PI * 3;
+        } else if (boardP < 0.58) {
+          bpZ = 1.28;
+        } else {
+          bpZ = THREE.MathUtils.lerp(1.28, 0.25, smoothStep01((boardP - 0.58) / 0.42));
+          bpStride = ((boardP - 0.58) / 0.42) * Math.PI * 3;
+        }
+      }
+      station.boardingPerson.group.position.z = bpZ;
+      station.boardingPerson.group.rotation.y = cycle >= 10.5 && cycle < 12.2 ? Math.PI : 0;
+      station.boardingPerson.leftLeg.rotation.x = Math.sin(bpStride) * 0.38;
+      station.boardingPerson.rightLeg.rotation.x = -Math.sin(bpStride) * 0.38;
+      station.boardingPerson.leftArm.rotation.x = -Math.sin(bpStride) * 0.26;
+      station.boardingPerson.rightArm.rotation.x = Math.sin(bpStride) * 0.26;
+
       // RFID Scanner Waves & Pylon Beacon
-      environment.rfidBeaconMat.emissiveIntensity = rfidActive ? 2.2 : 0.75;
-      bus.rfidTagMat.emissiveIntensity = rfidActive ? 2.4 : 0.85;
+      environment.rfidBeaconMat.emissiveIntensity = rfidActive ? 2.4 : 0.75;
+      bus.rfidTagMat.emissiveIntensity = rfidActive ? 2.5 : 0.85;
       environment.rfidWaves.forEach((wave, idx) => {
         const waveT = (simTime * 1.45 + idx * 0.33) % 1;
-        const scale = 0.7 + waveT * 4.2;
+        const scale = 0.7 + waveT * 4.4;
         wave.scale.setScalar(scale);
-        wave.position.z = -0.15 + waveT * 1.85;
+        wave.position.z = -0.18 + waveT * 1.95;
         const mat = wave.material as THREE.MeshBasicMaterial;
-        mat.opacity = rfidActive ? (1 - waveT) * 0.75 : (1 - waveT) * 0.18;
+        mat.opacity = rfidActive ? (1 - waveT) * 0.8 : (1 - waveT) * 0.16;
       });
 
       // RoadVolt Speed-Breaker Kinetic Strip Glow
       environment.roadVoltStrips.forEach((mat) => {
-        const targetGlow = roadVoltActive ? 2.2 : 0.28;
+        const targetGlow = roadVoltActive ? 2.4 : 0.28;
         mat.emissiveIntensity = THREE.MathUtils.damp(mat.emissiveIntensity, targetGlow, 10, rawDt);
       });
 
-      // Station Live PID Canvas Update (only redraws on phase change!)
+      // Station PID Screen State
       if (pidStateKey !== lastPidState) {
         lastPidState = pidStateKey;
         if (pidStateKey === 'rfid') {
@@ -551,10 +825,10 @@ export const SunStrideHero3D: React.FC = () => {
             textures.pidTexture,
             'BUS 24A AT STATION',
             '#10B981',
-            'BOARDING NOW · DOORS OPEN',
+            'DOORS OPEN · BOARDING',
             '12.9W NET'
           );
-          setPhaseText('Boarding · StepVolt Active');
+          setPhaseText('Doors Open · Boarding Bay 1');
         } else if (pidStateKey === 'departed') {
           drawPidScreen(
             textures.pidCtx,
@@ -579,41 +853,53 @@ export const SunStrideHero3D: React.FC = () => {
       }
 
       // -----------------------------------------------------------------------
-      // OPPOSITE LANE CITY CAR KINEMATICS
+      // 5. OPPOSITE LANE TRAFFIC (2 COLORFUL STAGGERED EV CARS)
       // -----------------------------------------------------------------------
-      const carCycle = (simTime * 0.9) % 10;
-      const carX = THREE.MathUtils.lerp(28, -28, carCycle / 10);
-      car.group.position.set(carX, 0.025, 4.8);
-      const carDeltaX = carX - prevCarX;
-      if (Math.abs(carDeltaX) < 12) {
-        const carRot = -carDeltaX / 0.3;
-        car.wheels.forEach((w) => {
-          w.rotation.z += carRot;
+      const car1Cycle = (simTime * 0.85) % 10;
+      const car1X = THREE.MathUtils.lerp(34, -34, car1Cycle / 10);
+      carOrange.group.position.set(car1X, 0.025, 5.1);
+      const car1Dx = car1X - prevCar1X;
+      if (Math.abs(car1Dx) < 12) {
+        const r = -car1Dx / 0.3;
+        carOrange.wheels.forEach((w) => {
+          w.rotation.z += r;
         });
       }
-      prevCarX = carX;
+      prevCar1X = car1X;
+
+      const car2Cycle = ((simTime + 4.8) * 0.78) % 10;
+      const car2X = THREE.MathUtils.lerp(34, -34, car2Cycle / 10);
+      carCobalt.group.position.set(car2X, 0.025, 5.1);
+      const car2Dx = car2X - prevCar2X;
+      if (Math.abs(car2Dx) < 12) {
+        const r = -car2Dx / 0.3;
+        carCobalt.wheels.forEach((w) => {
+          w.rotation.z += r;
+        });
+      }
+      prevCar2X = car2X;
 
       // -----------------------------------------------------------------------
-      // WALKING COMMUTER + STEPVOLT PIEZOELECTRIC FLOOR RESPONSE
+      // 6. WALKING COMMUTER + STEPVOLT PIEZO FLOOR RESPONSE
       // -----------------------------------------------------------------------
-      const walkPingPong = Math.sin(simTime * 0.95); // -1 .. +1 across tiles
+      const walkPingPong = Math.sin(simTime * 0.92);
       const walkX = walkPingPong * 2.15;
-      const walkDir = Math.cos(simTime * 0.95) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      const walkDir = Math.cos(simTime * 0.92) >= 0 ? Math.PI / 2 : -Math.PI / 2;
       station.walkingPerson.group.position.x = walkX;
       station.walkingPerson.group.rotation.y = walkDir;
 
-      const stridePhase = simTime * 4.5;
+      const stridePhase = simTime * 4.4;
       station.walkingPerson.leftLeg.rotation.x = Math.sin(stridePhase) * 0.48;
       station.walkingPerson.rightLeg.rotation.x = -Math.sin(stridePhase) * 0.48;
-      station.walkingPerson.leftArm.rotation.x = -Math.sin(stridePhase) * 0.35;
-      station.walkingPerson.rightArm.rotation.x = Math.sin(stridePhase) * 0.35;
+      station.walkingPerson.leftArm.rotation.x = -Math.sin(stridePhase) * 0.34;
+      station.walkingPerson.rightArm.rotation.x = Math.sin(stridePhase) * 0.34;
       station.walkingPerson.group.position.y = 0.08 + Math.abs(Math.sin(stridePhase)) * 0.025;
 
       station.piezoTiles.forEach((tile) => {
         const dist = Math.abs(tile.mesh.position.x - walkX);
-        const isStepped = dist < 0.56;
+        const isStepped = dist < 0.58;
         const targetY = isStepped ? tile.baseY - 0.022 : tile.baseY;
-        const targetEmissive = isStepped ? 1.85 : 0.25;
+        const targetEmissive = isStepped ? 1.9 : 0.24;
         tile.mesh.position.y = THREE.MathUtils.damp(tile.mesh.position.y, targetY, 16, rawDt);
         tile.mat.emissiveIntensity = THREE.MathUtils.damp(
           tile.mat.emissiveIntensity,
@@ -624,12 +910,12 @@ export const SunStrideHero3D: React.FC = () => {
       });
 
       // -----------------------------------------------------------------------
-      // WI-FI HOTSPOT RINGS & ENERGY FLOW ORBS
+      // 7. WI-FI HOTSPOT RINGS & ENERGY FLOW ORBS
       // -----------------------------------------------------------------------
       station.wifiRings.forEach((ring, idx) => {
         const wt = (simTime * 0.65 + idx * 0.33) % 1;
         ring.scale.setScalar(1 + wt * 6.5);
-        ring.position.y = 3.94 + wt * 0.25;
+        ring.position.y = 4.06 + wt * 0.25;
         (ring.material as THREE.MeshBasicMaterial).opacity = (1 - wt) * 0.52;
       });
 
@@ -639,38 +925,34 @@ export const SunStrideHero3D: React.FC = () => {
         }
         const u = orb.t;
         if (orb.lane === 'solar') {
-          // Solar roof -> Station battery box
           orb.mesh.position.set(
-            THREE.MathUtils.lerp(0.6, 3.4, u),
-            THREE.MathUtils.lerp(3.3, 0.85, u),
+            THREE.MathUtils.lerp(0.85, 3.6, u),
+            THREE.MathUtils.lerp(3.5, 0.85, u),
             THREE.MathUtils.lerp(-0.1, -0.58, u)
           );
         } else if (orb.lane === 'piezo') {
-          // Piezo floor tiles -> Station battery box
           orb.mesh.position.set(
-            THREE.MathUtils.lerp(walkX, 3.4, u),
+            THREE.MathUtils.lerp(walkX, 3.6, u),
             0.12 + Math.sin(u * Math.PI) * 0.45 + u * 0.55,
-            THREE.MathUtils.lerp(1.05, -0.58, u)
+            THREE.MathUtils.lerp(1.08, -0.58, u)
           );
         } else {
-          // RoadVolt strip -> Station battery box
           orb.mesh.visible = roadVoltActive || u < 0.7;
           orb.mesh.position.set(
-            THREE.MathUtils.lerp(-4.8, 3.4, u),
+            THREE.MathUtils.lerp(-4.8, 3.6, u),
             0.1 + Math.sin(u * Math.PI) * 0.5 + u * 0.6,
             THREE.MathUtils.lerp(3.4, -0.58, u)
           );
         }
       });
 
-      // Battery bars gentle charge ripple
       station.batteryBars.forEach((barMat, bIdx) => {
         const pulse = 0.65 + Math.sin(simTime * 2.5 - bIdx * 0.7) * 0.35;
         barMat.emissiveIntensity = pulse;
       });
 
       // -----------------------------------------------------------------------
-      // SMOOTH DAMPED CAMERA PRESET INTERPOLATION
+      // 8. SMOOTH DAMPED CAMERA PRESET INTERPOLATION
       // -----------------------------------------------------------------------
       if (cameraTransitionRef.current.active) {
         _camGoalPos.copy(cameraTransitionRef.current.pos);
@@ -704,7 +986,6 @@ export const SunStrideHero3D: React.FC = () => {
 
     tick();
 
-    // 10. Clean disposal on unmount
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
@@ -738,7 +1019,7 @@ export const SunStrideHero3D: React.FC = () => {
 
   if (webglUnavailable) {
     return (
-      <div className="w-full h-[440px] sm:h-[500px] lg:h-[520px] rounded-2xl bg-[#14171C] text-white border border-neutral-800 flex flex-col items-center justify-center p-6 text-center space-y-2">
+      <div className="w-full h-[460px] sm:h-[530px] lg:h-[590px] rounded-2xl bg-[#14171C] text-white border border-neutral-800 flex flex-col items-center justify-center p-6 text-center space-y-2">
         <span className="font-mono text-xs text-amber-400 font-bold">SUNSTRIDE 3D STATION SCENE</span>
         <p className="text-sm text-neutral-300 max-w-md">
           Interactive WebGL rendering is unavailable on this browser environment. Explore the Interactive Lab for full interactive schematics.
@@ -756,21 +1037,25 @@ export const SunStrideHero3D: React.FC = () => {
           ? 'fixed inset-0 z-[9999] w-screen h-screen overflow-hidden bg-[#CDE7FB] select-none'
           : isFullscreen
           ? 'relative w-full h-full overflow-hidden bg-[#CDE7FB] select-none'
-          : 'relative w-full h-[440px] sm:h-[500px] lg:h-[525px] rounded-2xl overflow-hidden border border-[#CBD5E1] shadow-2xl bg-[#CDE7FB] select-none'
+          : 'relative w-full h-[470px] sm:h-[535px] lg:h-[595px] rounded-2xl overflow-hidden border border-[#CBD5E1] shadow-2xl bg-[#CDE7FB] select-none'
       }
     >
       {/* Dedicated isolated WebGL mount container */}
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
-      {/* Minimal Top-Left Unobtrusive Scene Title & Live Phase Readout (No pulsing dots) */}
-      <div className="pointer-events-none absolute top-3.5 left-3.5 flex flex-col gap-1 z-10">
+      {/* Minimal Top-Left Scene Phase & SunTrack Status (Zero pulsing dots) */}
+      <div className="pointer-events-none absolute top-3.5 left-3.5 flex flex-wrap items-center gap-2 z-10">
         <div
           className="px-3 py-1.5 rounded-lg border border-white/25 text-white font-mono text-[11px] font-semibold tracking-wide shadow-sm"
-          style={{ backgroundColor: 'rgba(15, 23, 42, 0.84)' }}
+          style={{ backgroundColor: 'rgba(15, 23, 42, 0.85)' }}
         >
-          <span>SunStride 3D Transit Hub</span>
+          <span>SunStride 3D Corridor</span>
           <span className="mx-2 text-slate-400">·</span>
           <span className="text-emerald-300">{livePhase}</span>
+          <span className="mx-2 text-slate-400">·</span>
+          <span className={trackerStatus === 'Slewing' ? 'text-amber-300' : 'text-sky-300'}>
+            SunTrack: {trackerStatus}
+          </span>
         </div>
       </div>
 
@@ -789,7 +1074,7 @@ export const SunStrideHero3D: React.FC = () => {
       )}
 
       {/* Collapsible Bottom Control Dock (Zero Viewport Occlusion, Zero backdrop-blur) */}
-      <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center w-[95%] max-w-[660px]">
+      <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center w-[96%] max-w-[780px]">
         <button
           id="hero-3d-dock-toggle"
           onClick={() => setDockCollapsed((v) => !v)}
@@ -812,7 +1097,7 @@ export const SunStrideHero3D: React.FC = () => {
 
         <div
           className={`w-full transition-all duration-200 ease-out overflow-hidden ${
-            dockCollapsed ? 'max-h-0 opacity-0 pointer-events-none' : 'max-h-32 opacity-100'
+            dockCollapsed ? 'max-h-0 opacity-0 pointer-events-none' : 'max-h-40 opacity-100'
           }`}
         >
           <div
@@ -821,7 +1106,7 @@ export const SunStrideHero3D: React.FC = () => {
           >
             {/* Camera View Presets */}
             <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Camera views">
-              <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-slate-400 pl-1 pr-1.5">
+              <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-slate-400 pl-1 pr-1">
                 <Camera className="w-3 h-3 text-emerald-400" />
               </span>
               {CAMERA_PRESETS.map((preset) => {
@@ -831,43 +1116,57 @@ export const SunStrideHero3D: React.FC = () => {
                     key={preset.id}
                     id={`hero-cam-${preset.id}`}
                     onClick={() => handleSelectPreset(preset)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
                       isActive
                         ? 'bg-emerald-500 text-slate-950 font-bold'
                         : 'bg-slate-800/90 text-slate-200 hover:bg-slate-700'
                     }`}
                   >
-                    {preset.label}
+                    {preset.id === 'district' && <Building2 className="w-3 h-3" />}
+                    <span>{preset.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Playback & Lighting Controls */}
-            <div className="flex items-center gap-1.5 ml-auto">
-              <button
-                id="hero-3d-lighting-toggle"
-                onClick={() => setLightingMode((m) => (m === 'day' ? 'golden' : 'day'))}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800/90 hover:bg-slate-700 text-amber-300 text-[11px] font-mono font-semibold cursor-pointer transition-colors"
-                title="Switch Day / Golden Hour lighting"
+            {/* Sun Time-of-Day Selector (drives Real SunTrack alignment) & Playback */}
+            <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+              <div
+                className="inline-flex items-center rounded-md bg-slate-800/90 p-0.5 gap-0.5"
+                role="group"
+                aria-label="Sun position time of day"
               >
-                {lightingMode === 'day' ? (
-                  <>
-                    <Sun className="w-3.5 h-3.5" />
-                    <span>Daylight</span>
-                  </>
-                ) : (
-                  <>
-                    <Sunset className="w-3.5 h-3.5" />
-                    <span>Golden</span>
-                  </>
-                )}
-              </button>
+                {(
+                  [
+                    { id: 'morning', label: 'AM', Icon: Sunrise, title: 'Morning Sun (East)' },
+                    { id: 'noon', label: 'Noon', Icon: Sun, title: 'Midday Sun (Overhead)' },
+                    { id: 'golden', label: 'PM', Icon: Sunset, title: 'Golden Hour (West)' },
+                  ] as const
+                ).map(({ id, label, Icon, title }) => {
+                  const active = timeOfDay === id;
+                  return (
+                    <button
+                      key={id}
+                      id={`hero-sun-${id}`}
+                      onClick={() => setTimeOfDay(id)}
+                      title={title}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono font-bold cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'text-amber-200/80 hover:text-white hover:bg-slate-700'
+                      }`}
+                    >
+                      <Icon className="w-3 h-3" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
               <button
                 id="hero-3d-play-toggle"
                 onClick={() => setIsPlaying((p) => !p)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-mono font-bold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-mono font-bold cursor-pointer transition-colors"
                 aria-label={isPlaying ? 'Pause 3D animation' : 'Play 3D animation'}
               >
                 {isPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
